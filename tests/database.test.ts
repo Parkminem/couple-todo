@@ -7,9 +7,9 @@ import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto"
 const [a, b, outsider] = [1, 2, 3].map(id => "10000000-0000-4000-8000-00000000000" + id)
 const personal = "20000000-0000-4000-8000-000000000001"
 const shared = "20000000-0000-4000-8000-000000000002"
-const migrations = ["20261121000000_couple_todo.sql"]
+const migrations = ["20261121000000_couple_todo.sql", "20261121071721_profile_photos.sql", "20261123083543_high_resolution_profile_photos.sql"]
 
-test("database enforces private lists, one-use invites, state history and broadcast isolation", async () => {
+test("database enforces private lists, one-use invites, state history and broadcast isolation", async t => {
   const db = await PGlite.create({ extensions: { pgcrypto } })
   try {
     // Only Supabase platform-owned objects are simulated. App SQL, triggers,
@@ -113,6 +113,91 @@ test("database enforces private lists, one-use invites, state history and broadc
     assert.deepEqual(await listen(b, "space:" + spaceId), [{ topic: "space:" + spaceId, payload: {} }])
     await as(b, tx => tx.query("delete from public.tasks where id=$1 and version=3", [shared]))
     assert.equal((await as(b, tx => tx.query("select id from public.task_completion_events"))).rows.length, 0)
+
+    await t.test("profile photo mutations are private, validated, and invalidate both viewers", async () => {
+      function jpegWithMarkers(size: number, value = 0) {
+        const bytes = Buffer.alloc(size, value)
+        bytes.writeUInt16BE(0xffd8)
+        bytes.writeUInt16BE(0xffd9, size - 2)
+        return bytes.toString("base64")
+      }
+      const jpeg = jpegWithMarkers(64)
+      const replacementJpeg = jpegWithMarkers(65536, 1)
+      const highResolution = jpegWithMarkers(786432, 2)
+      const photoQuery = "select profile_id, version, jpeg from public.profile_photos where profile_id = $1"
+      const profileQuery = "select photo_version from public.profiles where id = $1"
+      const update = "select public.set_profile_photo(photo => $1) as version"
+      async function setPhoto(id: string, value: string | null) {
+        return (await as(id, tx => tx.query<{ version: string | null }>(update, [value]))).rows[0].version
+      }
+      const updateBoth = "select public.set_profile_photo(photo => $1, full_photo => $2) as version"
+      async function setPhotoVariants(id: string, small: string | null, large: string | null) {
+        return (await as(id, tx => tx.query<{ version: string | null }>(updateBoth, [small, large]))).rows[0].version
+      }
+      await db.exec("truncate realtime.messages")
+      assert.deepEqual((await as(a, tx => tx.query(profileQuery, [a]))).rows, [{ photo_version: null }])
+      const version = await setPhoto(a, jpeg)
+      assert.ok(version, "saving a photo returns its version")
+      const stored = [{ profile_id: a, version, jpeg }]
+      for (const viewer of [a, b]) {
+        assert.deepEqual((await as(viewer, tx => tx.query(photoQuery, [a]))).rows, stored)
+        assert.deepEqual((await as(viewer, tx => tx.query(profileQuery, [a]))).rows, [{ photo_version: version }])
+      }
+      assert.deepEqual((await as(outsider, tx => tx.query(photoQuery, [a]))).rows, [])
+      assert.deepEqual((await as(outsider, tx => tx.query(profileQuery, [a]))).rows, [])
+      assert.deepEqual(await listen(a, "user:" + a), [{ topic: "user:" + a, payload: {} }])
+      assert.deepEqual(await listen(b, "space:" + spaceId), [{ topic: "space:" + spaceId, payload: {} }])
+      assert.deepEqual(await listen(outsider, "space:" + spaceId), [])
+      assert.deepEqual((await db.query("select distinct event, private from realtime.messages")).rows, [{ event: "changed", private: true }])
+
+      for (const role of ["anon", "service_role"] as const) {
+        await assert.rejects(asRole(role, tx => tx.query(photoQuery, [a])), { code: "42501" })
+        await assert.rejects(asRole(role, tx => tx.query(update, [jpeg]), a), { code: "42501" })
+      }
+      await assert.rejects(asRole("authenticated", tx => tx.query(update, [jpeg])), { code: "42501" })
+      for (const role of ["authenticated", "service_role"] as const) {
+        await assert.rejects(asRole(role, tx => tx.query(
+          "insert into public.profile_photos (profile_id, version, jpeg) values ($1, $2, $3)", [b, version, jpeg]
+        ), b), { code: "42501" })
+        await assert.rejects(asRole(role, tx => tx.query("update public.profile_photos set jpeg = $1", [replacementJpeg]), a), { code: "42501" })
+        await assert.rejects(asRole(role, tx => tx.query("delete from public.profile_photos"), a), { code: "42501" })
+        await assert.rejects(asRole(role, tx => tx.query("update public.profiles set photo_version = null where id = $1", [a]), a), { code: "42501" })
+        await assert.rejects(asRole(role, tx => tx.query(
+          "insert into public.profiles (display_name, photo_version) values ('Spoof', $1)", [version]
+        ), a), { code: "42501" })
+      }
+
+      await db.exec("truncate realtime.messages")
+      const bytes = Buffer.from(jpeg, "base64")
+      const badJpegs = [
+        "", "%%%", jpeg.replace(/==$/, ""), `${jpeg}\n`,
+        bytes.subarray(1).toString("base64"), bytes.subarray(0, -1).toString("base64"), jpegWithMarkers(65537),
+      ]
+      for (const invalid of badJpegs) await assert.rejects(setPhoto(a, invalid), { code: "23514" })
+      assert.deepEqual((await as(b, tx => tx.query(photoQuery, [a]))).rows, stored)
+      assert.deepEqual((await as(b, tx => tx.query(profileQuery, [a]))).rows, [{ photo_version: version }])
+      assert.deepEqual(await listen(b, "space:" + spaceId), [])
+
+      const replacement = await setPhotoVariants(a, replacementJpeg, highResolution)
+      assert.ok(replacement)
+      assert.notEqual(replacement, version)
+      const largeSize = "select octet_length(decode(full_jpeg, 'base64')) as bytes from public.profile_photos where profile_id = $1"
+      assert.deepEqual((await as(b, tx => tx.query(largeSize, [a]))).rows, [{ bytes: 786432 }])
+      assert.deepEqual((await as(outsider, tx => tx.query(largeSize, [a]))).rows, [])
+      await assert.rejects(asRole("anon", tx => tx.query(updateBoth, [jpeg, highResolution]), a), { code: "42501" })
+      await assert.rejects(setPhotoVariants(a, jpeg, jpegWithMarkers(786433)), { code: "23514" })
+      await assert.rejects(setPhotoVariants(a, jpeg, "%%%"), { code: "23514" })
+      await assert.rejects(setPhotoVariants(a, null, highResolution), { code: "23514" })
+      assert.deepEqual((await as(b, tx => tx.query(photoQuery, [a]))).rows, [{ profile_id: a, version: replacement, jpeg: replacementJpeg }])
+      assert.deepEqual((await as(b, tx => tx.query(profileQuery, [a]))).rows, [{ photo_version: replacement }])
+      assert.equal(await setPhoto(b, null), null)
+      assert.equal((await as(b, tx => tx.query(photoQuery, [a]))).rows.length, 1)
+      await db.exec("truncate realtime.messages")
+      assert.equal(await setPhotoVariants(a, null, null), null)
+      assert.deepEqual((await as(b, tx => tx.query(photoQuery, [a]))).rows, [])
+      assert.deepEqual((await as(b, tx => tx.query(profileQuery, [a]))).rows, [{ photo_version: null }])
+      assert.deepEqual(await listen(b, "space:" + spaceId), [{ topic: "space:" + spaceId, payload: {} }])
+    })
   } finally {
     await db.close()
   }

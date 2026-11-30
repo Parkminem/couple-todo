@@ -14,6 +14,9 @@ test("serves install metadata and keeps authenticated documents out of offline s
   expect(inbox.status()).toBe(307)
   expect(inbox.headers()["location"]).toBe("/login")
   expect(inbox.headers()["cache-control"]).toContain("no-store")
+  const photo = await request.get(`/profile-photo/${crypto.randomUUID()}?v=${crypto.randomUUID()}`)
+  expect(photo.status()).toBe(404)
+  expect(photo.headers()["cache-control"]).toBe("private, no-store")
   await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller))
   const cachedPaths = await page.evaluate(async () => {
     const cacheNames = await caches.keys()

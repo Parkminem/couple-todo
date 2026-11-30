@@ -3,7 +3,7 @@
 import { CalendarDays, Check, ChevronRight, Plus } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { useApp } from "./app-provider"
-import { AvatarStack, ProfileAvatar } from "./profile-avatar"
+import { AvatarStack, ProfileAvatar, ProfilePhotoButton, ProfilePhotoPreview } from "./profile-avatar"
 import { DateText, Empty, Sheet } from "./ui"
 import type { Scope, Task } from "@/lib/types"
 
@@ -14,11 +14,14 @@ function TaskRow({ task, open }: { task: Task; open: () => void }) {
   const pending = isCompletingTask(task.id)
   const error = taskCompletionError(task.id)
   const done = Boolean(task.completed_at)
+  const [previewedId, setPreviewedId] = useState<string>()
   const { profile, pair } = snapshot
   const partner = pair?.members.find(member => member.id !== profile.id)
   const together = task.assignee_id === null
   const isMine = task.assignee_id === profile.id
   const assignee = isMine ? profile : partner?.id === task.assignee_id ? partner : undefined
+  const previewTogether = previewedId === "together"
+  const previewed = previewTogether || previewedId === profile.id ? profile : partner?.id === previewedId ? partner : undefined
   return (
     <li>
       <div className="task-card" data-complete={done}>
@@ -39,8 +42,18 @@ function TaskRow({ task, open }: { task: Task; open: () => void }) {
               </span>
               <span className="meta-divider" aria-hidden="true" />
               <span className="assignee">
-                {together ? <AvatarStack /> : <ProfileAvatar partner={!isMine} />}
-                <span className="assignee-name">{together ? "함께" : isMine ? "나" : assignee?.display_name ?? "상대"}</span>
+                {together ? (
+                  <button type="button" className="profile-photo-trigger" aria-label="함께 프로필 사진 크게 보기"
+                    aria-haspopup="dialog" onClick={event => {
+                      event.currentTarget.focus({ preventScroll: true })
+                      setPreviewedId("together")
+                    }}>
+                    <AvatarStack self={profile} partner={partner} />
+                    <span className="assignee-name">함께</span>
+                  </button>
+                ) : assignee ? <ProfilePhotoButton person={assignee} partner={!isMine}
+                  caption={isMine ? "나" : assignee.display_name} onPreview={setPreviewedId} />
+                  : <><ProfileAvatar partner /><span className="assignee-name">상대</span></>}
               </span>
             </span>
           </div>
@@ -48,6 +61,8 @@ function TaskRow({ task, open }: { task: Task; open: () => void }) {
         </div>
       </div>
       {error && <p className="form-error row-error" role="alert">{error}</p>}
+      {previewed && <ProfilePhotoPreview person={previewed} partner={previewed.id !== profile.id}
+        companion={previewTogether ? partner ?? null : undefined} close={() => setPreviewedId(undefined)} />}
     </li>
   )
 }

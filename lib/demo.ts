@@ -5,8 +5,8 @@ import type { Snapshot, Task } from "./types"
 // Only loaded by the explicitly enabled local Next.js development session.
 export const demoToday = "2026-11-21"
 export const demoEnabled = process.env.NODE_ENV === "development" && process.env.COUPLE_TODO_DEMO === "1" && !process.env.VERCEL
-export const demoProfile = { id: "demo-me", display_name: "민혁" }
-const other = { id: "demo-partner", display_name: "그녀" }
+export const demoProfile = { id: "demo-me", display_name: "민혁", photo_version: null }
+const other = { id: "demo-partner", display_name: "그녀", photo_version: null }
 
 const fixture: [string, number, string | null, boolean][] = [
   ["주말 장보기", 0, null, false],

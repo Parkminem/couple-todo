@@ -1,11 +1,12 @@
 "use client"
 
 import Link from "next/link"
-import { Bell, Check, ChevronRight, Copy, HeartHandshake, Share2, UserRound } from "lucide-react"
+import { Bell, Check, ChevronRight, Copy, HeartHandshake, ImagePlus, Share2, UserRound } from "lucide-react"
 import { useEffect, useState, type FormEvent } from "react"
 import { useApp } from "./app-provider"
 import { NameForm } from "./app-shell"
-import { ProfileAvatar } from "./profile-avatar"
+import { ProfileAvatar, ProfilePhotoButton, ProfilePhotoPreview } from "./profile-avatar"
+import { ProfilePhotoSheet } from "./profile-photo-sheet"
 import { DateText, Sheet } from "./ui"
 import { seoulDate } from "@/lib/tasks"
 
@@ -25,8 +26,10 @@ export function UsScreen() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState("")
   const [error, setError] = useState("")
-  const [editing, setEditing] = useState<"name" | null>(null)
+  const [editing, setEditing] = useState<"name" | "photo" | null>(null)
+  const [previewedId, setPreviewedId] = useState<string>()
   const [now, setNow] = useState(() => Date.now())
+  const previewed = previewedId === profile.id ? profile : other?.id === previewedId ? other : undefined
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 15_000)
@@ -66,8 +69,9 @@ export function UsScreen() {
           {other && <Check className="accent" size={21} aria-hidden="true" />}
         </div>
         <ul className="pair-people">
-          <li><ProfileAvatar /><span>{profile.display_name} (나)</span></li>
-          <li><ProfileAvatar partner /><span>{other?.display_name ?? "연결 대기"}</span></li>
+          <li><ProfilePhotoButton person={profile} caption={profile.display_name + " (나)"} onPreview={setPreviewedId} /></li>
+          <li>{other ? <ProfilePhotoButton person={other} partner caption={other.display_name} onPreview={setPreviewedId} />
+            : <><ProfileAvatar partner /><span>연결 대기</span></>}</li>
         </ul>
       </section>
       <Link href="/notifications" className="panel inbox-link" aria-disabled={!online || undefined}
@@ -117,6 +121,7 @@ export function UsScreen() {
       <section className="panel settings-panel field-stack">
         <h2>설정</h2>
         <button className="settings-action" onClick={() => setEditing("name")}><UserRound size={19} aria-hidden="true" /> 표시 이름 편집</button>
+        <button className="settings-action" onClick={() => setEditing("photo")}><ImagePlus size={19} aria-hidden="true" /> 프로필 사진 편집</button>
         <details className="history install-help">
           <summary><Share2 size={18} aria-hidden="true" /> 홈 화면에 설치</summary>
           <p className="muted">iPhone Safari에서 공유 메뉴를 열고 ‘홈 화면에 추가’를 선택하세요.</p>
@@ -124,6 +129,8 @@ export function UsScreen() {
         {!app.demo && <button className="settings-action" disabled={!online || busy} onClick={() => void run(app.signOut)}>로그아웃</button>}
       </section>
       {editing === "name" && <Sheet title="표시 이름 편집" close={() => setEditing(null)}><NameForm afterSave={() => setEditing(null)} /></Sheet>}
+      {editing === "photo" && <ProfilePhotoSheet close={() => setEditing(null)} />}
+      {previewed && <ProfilePhotoPreview person={previewed} partner={previewed.id !== profile.id} close={() => setPreviewedId(undefined)} />}
     </>
   )
 }

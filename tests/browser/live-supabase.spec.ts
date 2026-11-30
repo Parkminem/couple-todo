@@ -175,3 +175,87 @@ test("completion changes immediately and restores the saved state on failure", a
     await cleanup()
   }
 })
+
+test("a saved profile photo survives reload and appears on an assigned task", async ({ page, context, baseURL, request }) => {
+  const { client, userId, cleanup } = await testProfile(context, baseURL, "사진 테스트")
+  const taskId = crypto.randomUUID()
+  try {
+    const title = "프로필 사진 테스트"
+    const task = await client.from("tasks").insert({
+      id: taskId, title, scope: "personal", assignee_id: userId, due_on: seoulDate(),
+    })
+    if (task.error) throw task.error
+
+    await page.goto("/us")
+    await page.getByRole("button", { name: "프로필 사진 편집" }).click()
+    const picker = page.getByRole("dialog").locator('input[type="file"]')
+    const image = await page.evaluate(() => {
+      const canvas = document.createElement("canvas")
+      canvas.width = 1024
+      canvas.height = 900
+      const paint = canvas.getContext("2d")!
+      const fill = paint.createLinearGradient(0, 0, 1024, 900)
+      fill.addColorStop(0, "#1b0b35")
+      fill.addColorStop(1, "#e3c6ff")
+      paint.fillStyle = fill
+      paint.fillRect(0, 0, 1024, 900)
+      return canvas.toDataURL("image/png").split(",")[1]
+    })
+    await picker.setInputFiles({ name: "profile-fixture.png", mimeType: "image/png", buffer: Buffer.from(image, "base64") })
+    await page.getByRole("dialog").getByRole("button", { name: "저장하기" }).click()
+    await expect(page.getByRole("dialog")).toBeHidden()
+
+    const saved = await client.from("profile_photos").select("version").eq("profile_id", userId).single()
+    if (saved.error) throw saved.error
+    const path = `/profile-photo/${userId}?v=${saved.data.version}`
+    const owned = await context.request.get(path)
+    expect(owned.status()).toBe(200)
+    expect(owned.headers()["content-type"]).toBe("image/jpeg")
+    expect(owned.headers()["cache-control"]).toBe("private, no-store")
+    const thumbnail = await owned.body()
+    expect(thumbnail.subarray(0, 3).toString("hex")).toBe("ffd8ff")
+    expect((await request.get(path)).status()).toBe(404)
+
+    const browserPhoto = page.waitForResponse(response => response.url().endsWith(path))
+    await page.reload()
+    const shown = await browserPhoto
+    expect(shown.status()).toBe(200)
+    const avatar = page.locator(".pair-people img")
+    await expect(avatar).toBeVisible()
+    await expect(avatar).toHaveJSProperty("src", new URL(path, page.url()).href)
+    await expect(avatar).toHaveJSProperty("naturalWidth", 192)
+    await page.getByRole("button", { name: "사진 테스트 (나) 프로필 사진 크게 보기" }).click()
+    const preview = page.getByRole("dialog", { name: "사진 테스트" })
+    await expect(preview.locator("img")).toHaveJSProperty("src", new URL(path + "&size=full", page.url()).href)
+    await expect(preview.locator("img")).toHaveJSProperty("naturalWidth", 768)
+    expect((await request.get(path + "&size=full")).status()).toBe(404)
+    await preview.getByRole("button", { name: "닫기" }).click()
+
+    await page.getByRole("link", { name: "투두", exact: true }).click()
+    await page.getByRole("button", { name: "내 할 일" }).click()
+    const card = page.locator(".task-card").filter({ hasText: title })
+    const taskAvatar = card.locator("img")
+    await expect(taskAvatar).toHaveJSProperty("src", new URL(path, page.url()).href)
+    await expect(taskAvatar).toHaveJSProperty("naturalWidth", 192)
+    await card.getByRole("button", { name: "나 프로필 사진 크게 보기" }).click()
+    await expect(preview.locator("img")).toHaveJSProperty("naturalWidth", 768)
+    await preview.getByRole("button", { name: "닫기" }).click()
+
+    await page.getByRole("link", { name: "우리", exact: true }).click()
+    await page.getByRole("button", { name: "프로필 사진 편집" }).click()
+    await page.getByRole("dialog").getByRole("button", { name: "기본 이미지 사용" }).click()
+    await expect(page.getByRole("dialog")).toBeHidden()
+    expect((await context.request.get(path)).status()).toBe(404)
+    await page.reload()
+    await expect(avatar).toHaveCount(0)
+
+    const legacy = await client.rpc("set_profile_photo", { photo: thumbnail.toString("base64") })
+    if (legacy.error) throw legacy.error
+    const legacyFull = await context.request.get(`/profile-photo/${userId}?v=${legacy.data}&size=full`)
+    expect(legacyFull.status()).toBe(200)
+    expect(await legacyFull.body()).toEqual(thumbnail)
+  } finally {
+    await client.from("tasks").delete().eq("id", taskId)
+    await cleanup()
+  }
+})

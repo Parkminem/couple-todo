@@ -2,6 +2,7 @@
 
 import { usePathname, useRouter } from "next/navigation"
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react"
+import type { ProfilePhotoUpload } from "@/lib/profile-photo"
 import { browserSupabase } from "@/lib/supabase/browser"
 import { readSnapshot, TASK_COLUMNS } from "@/lib/supabase/data"
 import { seoulDate, taskMatchesDraft } from "@/lib/tasks"
@@ -22,6 +23,7 @@ type AppModel = {
   online: boolean
   syncing: boolean
   demo: boolean
+  demoPhoto: ProfilePhotoUpload | null
   notifications: ReturnType<typeof useNotifications>
   devicePush: ReturnType<typeof useDevicePush>
   refresh: () => Promise<Snapshot | undefined>
@@ -31,6 +33,7 @@ type AppModel = {
   taskCompletionError: (id: string) => string | undefined
   deleteTask: (task: Task) => Promise<Result>
   saveName: (name: string) => Promise<void>
+  saveProfilePhoto: (photo: ProfilePhotoUpload | null) => Promise<void>
   createSpace: () => Promise<boolean>
   issueInvite: () => Promise<Invitation | null>
   revokeInvite: () => Promise<boolean>
@@ -54,6 +57,7 @@ export function AppProvider({ children, initial, demoDate }: { children: ReactNo
   const path = usePathname()
   const demo = Boolean(demoDate)
   const [snapshot, setSnapshot] = useState(initial)
+  const [demoPhoto, setDemoPhoto] = useState<ProfilePhotoUpload | null>(null)
   const [scope, setScope] = useState<Scope>("shared")
   const [online, setOnline] = useState(true)
   const [readFailed, setReadFailed] = useState(false)
@@ -275,6 +279,33 @@ export function AppProvider({ children, initial, demoDate }: { children: ReactNo
     }))
   }
 
+  async function saveProfilePhoto(photo: ProfilePhotoUpload | null) {
+    const before = snapshot.profile.photo_version
+    let photo_version: string | null
+    if (client) {
+      const { data, error } = await client.rpc("set_profile_photo", {
+        photo: photo?.thumbnail ?? null,
+        full_photo: photo?.full ?? null,
+      })
+      if (error) throw error
+      photo_version = data
+      request.current++
+    } else {
+      photo_version = photo && crypto.randomUUID()
+      setDemoPhoto(photo)
+    }
+    setSnapshot(current => {
+      if (current.profile.photo_version !== before) return current
+      return {
+        ...current, profile: { ...current.profile, photo_version },
+        pair: current.pair && {
+          ...current.pair, members: current.pair.members.map(person => person.id === userId ? { ...person, photo_version } : person),
+        },
+      }
+    })
+    if (client) void refreshAfterWrite()
+  }
+
   async function rpc<T>(name: string, args?: Record<string, string>): Promise<T> {
     if (!client) throw new Error("공유 공간 기능은 계정 연결 후 이용할 수 있습니다.")
     const { data, error } = await client.rpc(name, args)
@@ -321,10 +352,10 @@ export function AppProvider({ children, initial, demoDate }: { children: ReactNo
 
   return (
     <AppContext.Provider value={{
-      snapshot: visibleSnapshot, scope, setScope, today, demo, online, syncing, refresh, saveTask, completeTask, notifications, devicePush,
+      snapshot: visibleSnapshot, scope, setScope, today, demo, demoPhoto, online, syncing, refresh, saveTask, completeTask, notifications, devicePush,
       isCompletingTask: id => pendingCompletions.has(id),
       taskCompletionError: id => completionErrors.get(id),
-      deleteTask, saveName, signOut, createSpace: () => rpc<boolean>("create_space"),
+      deleteTask, saveName, saveProfilePhoto, signOut, createSpace: () => rpc<boolean>("create_space"),
       issueInvite, revokeInvite,
       joinSpace: code => rpc<string>("join_space", { code }),
     }}>

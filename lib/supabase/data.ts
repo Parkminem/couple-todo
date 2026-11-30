@@ -18,7 +18,7 @@ export async function readAll<T>(query: (start: number, end: number) => RowPage<
 
 export async function readSnapshot(client: SupabaseClient, userId: string): Promise<Snapshot> {
   const [profiles, space, tasks, events] = await Promise.all([
-    client.from("profiles").select("id,display_name").order("id"),
+    client.from("profiles").select("id,display_name,photo_version").order("id"),
     client.from("spaces").select("id,owner_id,invite_expires_at").maybeSingle(),
     readAll<Task>((start, end) => client.from("tasks").select(TASK_COLUMNS).order("id")
       .range(start, end).returns<Task[]>()),
@@ -29,7 +29,7 @@ export async function readSnapshot(client: SupabaseClient, userId: string): Prom
   if (profiles.error) throw profiles.error
   if (space.error) throw space.error
   const people: Person[] = profiles.data ?? []
-  const profile = people.find(person => person.id === userId) ?? { id: userId, display_name: "" }
+  const profile = people.find(person => person.id === userId) ?? { id: userId, display_name: "", photo_version: null }
   const pair: Pair | null = space.data ? { ...space.data, members: people } : null
   return { profile, pair, tasks, events }
 }

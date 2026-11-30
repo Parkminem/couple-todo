@@ -1,7 +1,7 @@
 export type Scope = "shared" | "personal"
 export type Screen = "todo" | "calendar" | "stats" | "us"
 
-export type Person = { id: string; display_name: string }
+export type Person = { id: string; display_name: string; photo_version: string | null }
 export type Task = {
   id: string
   title: string
