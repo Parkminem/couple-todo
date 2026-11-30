@@ -22,3 +22,7 @@ enabled = true
 [local_smtp]
 enabled = true
 port = 54324
+
+[functions.dispatch-notifications]
+verify_jwt = false
+import_map = "./functions/dispatch-notifications/deno.json"

@@ -1,6 +1,7 @@
 "use client"
 
-import { Check, Copy, HeartHandshake, Share2, UserRound } from "lucide-react"
+import Link from "next/link"
+import { Bell, Check, ChevronRight, Copy, HeartHandshake, Share2, UserRound } from "lucide-react"
 import { useEffect, useState, type FormEvent } from "react"
 import { useApp } from "./app-provider"
 import { NameForm } from "./app-shell"
@@ -16,7 +17,7 @@ const joinErrors: Record<string, string> = {
 
 export function UsScreen() {
   const app = useApp()
-  const { snapshot, online } = app
+  const { snapshot, online, notifications } = app
   const { profile, pair } = snapshot
   const other = pair?.members.find(person => person.id !== profile.id)
   const [code, setCode] = useState("")
@@ -69,6 +70,13 @@ export function UsScreen() {
           <li><ProfileAvatar partner /><span>{other?.display_name ?? "연결 대기"}</span></li>
         </ul>
       </section>
+      <Link href="/notifications" className="panel inbox-link" aria-disabled={!online || undefined}
+        onClick={event => { if (!online) event.preventDefault() }}>
+        <span className="progress-icon"><Bell size={21} aria-hidden="true" /></span>
+        <span>알림함</span>
+        {notifications.unread > 0 && <span className="unread-count number" aria-label={`읽지 않은 알림 ${notifications.unread}개`}>{notifications.unread}</span>}
+        <ChevronRight size={19} aria-hidden="true" />
+      </Link>
       {!pair && <section className="panel settings-panel field-stack">
         <h2>공유 공간</h2>
         <button className="primary-button" disabled={!online || busy} onClick={() => void run(async () => {

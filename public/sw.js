@@ -35,3 +35,29 @@ self.addEventListener("fetch", event => {
     })())
   }
 })
+
+self.addEventListener("push", event => {
+  let payload
+  try { payload = event.data?.json() } catch { /* Show a generic notification for malformed payloads. */ }
+  const body = typeof payload?.body === "string" ? payload.body : "알림함에서 새 소식을 확인해 주세요."
+  const tag = typeof payload?.tag === "string" && payload.tag.startsWith("notification:") ? payload.tag : undefined
+  event.waitUntil(self.registration.showNotification("우리의 할 일", { body, tag, icon: "/icons/icon-192.png?v=2" }))
+})
+
+self.addEventListener("notificationclick", event => {
+  event.notification.close()
+  event.waitUntil((async () => {
+    const inbox = new URL("/notifications", self.location.origin).href
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true })
+    try {
+      const exact = windows.find(window => window.url === inbox)
+      if (exact) return await exact.focus()
+      const existing = windows.find(window => new URL(window.url).origin === self.location.origin)
+      if (existing) {
+        const navigated = await existing.navigate(inbox)
+        if (navigated) return await navigated.focus()
+      }
+    } catch { /* Open the inbox if the existing window is already closing. */ }
+    return self.clients.openWindow(inbox)
+  })())
+})

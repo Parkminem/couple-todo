@@ -1,10 +1,12 @@
 "use client"
 
-import { useRouter } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import { browserSupabase } from "@/lib/supabase/browser"
 import { readSnapshot, TASK_COLUMNS } from "@/lib/supabase/data"
 import { seoulDate, taskMatchesDraft } from "@/lib/tasks"
+import { useDevicePush } from "./use-device-push"
+import { useNotifications } from "./use-notifications"
 import { usePrivateTopic } from "./use-private-topic"
 import type { Scope, Snapshot, Task, TaskDraft } from "@/lib/types"
 
@@ -20,6 +22,8 @@ type AppModel = {
   online: boolean
   syncing: boolean
   demo: boolean
+  notifications: ReturnType<typeof useNotifications>
+  devicePush: ReturnType<typeof useDevicePush>
   refresh: () => Promise<Snapshot | undefined>
   saveTask: (input: Save) => Promise<Result>
   completeTask: (task: Task, completed: boolean) => Promise<void>
@@ -47,6 +51,7 @@ function newDemoTask(input: Save, profileId: string, spaceId: string | null): Ta
 
 export function AppProvider({ children, initial, demoDate }: { children: ReactNode; initial: Snapshot; demoDate?: string }) {
   const router = useRouter()
+  const path = usePathname()
   const demo = Boolean(demoDate)
   const [snapshot, setSnapshot] = useState(initial)
   const [scope, setScope] = useState<Scope>("shared")
@@ -62,6 +67,9 @@ export function AppProvider({ children, initial, demoDate }: { children: ReactNo
   const [completionErrors, setCompletionErrors] = useState<ReadonlyMap<string, string>>(() => new Map())
   const userId = initial.profile.id
   const pairId = snapshot.pair?.id
+  const notifications = useNotifications(client, userId, path, demoDate)
+  const refreshNotifications = notifications.refresh
+  const devicePush = useDevicePush(client, userId)
 
   const refresh = useCallback(async () => {
     if (demoDate) setToday(demoDate)
@@ -84,6 +92,7 @@ export function AppProvider({ children, initial, demoDate }: { children: ReactNo
   useEffect(() => {
     const askRefresh = () => {
       void refresh().catch(() => {})
+      void refreshNotifications()
     }
     const onConnectivity = () => {
       setOnline(navigator.onLine)
@@ -103,18 +112,22 @@ export function AppProvider({ children, initial, demoDate }: { children: ReactNo
       document.removeEventListener("visibilitychange", onVisible)
       window.clearInterval(clock)
     }
-  }, [demoDate, refresh])
+  }, [demoDate, refresh, refreshNotifications])
 
   const refreshOnSignal = useCallback(() => void refresh().catch(() => {}), [refresh])
+  const refreshAccountOnSignal = useCallback(() => {
+    refreshOnSignal()
+    void refreshNotifications()
+  }, [refreshNotifications, refreshOnSignal])
   const realtimeClient = sessionChanged ? null : client
-  const accountChannel = usePrivateTopic(realtimeClient, "user:" + userId, refreshOnSignal)
+  const accountChannel = usePrivateTopic(realtimeClient, "user:" + userId, refreshAccountOnSignal)
   const pairChannel = usePrivateTopic(realtimeClient, pairId ? "space:" + pairId : null, refreshOnSignal)
   const syncing = readFailed || [accountChannel, pairChannel].some(status => status && status !== "SUBSCRIBED")
 
   useEffect(() => {
     if (!client) return
     const fallback = window.setInterval(() => {
-      if (document.visibilityState === "visible") refreshOnSignal()
+      if (document.visibilityState === "visible") refreshAccountOnSignal()
     }, 25_000)
     const { data } = client.auth.onAuthStateChange((event, session) => {
       if (event === "SIGNED_OUT" || session?.user.id !== userId) {
@@ -127,7 +140,7 @@ export function AppProvider({ children, initial, demoDate }: { children: ReactNo
       window.clearInterval(fallback)
       data.subscription.unsubscribe()
     }
-  }, [client, refreshOnSignal, userId])
+  }, [client, refreshAccountOnSignal, userId])
 
   async function refreshAfterWrite() {
     try { await refresh() } catch { /* The saved mutation will be reflected after reconnect. */ }
@@ -289,10 +302,11 @@ export function AppProvider({ children, initial, demoDate }: { children: ReactNo
 
   async function signOut() {
     if (!client) return router.replace("/login")
-    const { error } = await client.auth.signOut({ scope: "local" })
-    if (error) throw error
-    window.location.replace("/login")
-
+    await devicePush.beforeSignOut(async () => {
+      const { error } = await client.auth.signOut({ scope: "local" })
+      if (error) throw error
+      window.location.replace("/login")
+    })
   }
 
   if (sessionChanged) return <main className="login-frame"><p role="status">로그인을 다시 확인하고 있어요.</p></main>
@@ -307,7 +321,7 @@ export function AppProvider({ children, initial, demoDate }: { children: ReactNo
 
   return (
     <AppContext.Provider value={{
-      snapshot: visibleSnapshot, scope, setScope, today, demo, online, syncing, refresh, saveTask, completeTask,
+      snapshot: visibleSnapshot, scope, setScope, today, demo, online, syncing, refresh, saveTask, completeTask, notifications, devicePush,
       isCompletingTask: id => pendingCompletions.has(id),
       taskCompletionError: id => completionErrors.get(id),
       deleteTask, saveName, signOut, createSpace: () => rpc<boolean>("create_space"),

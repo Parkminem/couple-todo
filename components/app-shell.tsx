@@ -66,7 +66,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </main>
       <nav aria-label="하단 메뉴" className="bottom-nav">
         {navigation.map(({ path: href, title, icon: Icon }) => (
-          <Link href={href} key={href} aria-current={path === href ? "page" : undefined}
+          <Link href={href} key={href} aria-current={path === href ? "page" : path === "/notifications" && href === "/us" ? "location" : undefined}
             aria-disabled={!online && path !== href ? true : undefined}
             onClick={event => { if (!online && path !== href) event.preventDefault() }}>
             <Icon size={25} strokeWidth={2.2} aria-hidden="true" />

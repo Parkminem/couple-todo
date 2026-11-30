@@ -10,6 +10,10 @@ test("serves install metadata and keeps authenticated documents out of offline s
   const login = await page.goto("/")
   expect(new URL(page.url()).pathname).toBe("/login")
   expect(login?.headers()["cache-control"]).toContain("no-store")
+  const inbox = await request.get("/notifications", { maxRedirects: 0 })
+  expect(inbox.status()).toBe(307)
+  expect(inbox.headers()["location"]).toBe("/login")
+  expect(inbox.headers()["cache-control"]).toContain("no-store")
   await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller))
   const cachedPaths = await page.evaluate(async () => {
     const cacheNames = await caches.keys()
@@ -18,7 +22,7 @@ test("serves install metadata and keeps authenticated documents out of offline s
     return cached.flat().map(request => new URL(request.url).pathname)
   })
   expect(cachedPaths).toContain("/offline.html")
-  expect(cachedPaths.some(path => path === "/" || ["/login", "/calendar", "/stats", "/us"].includes(path))).toBe(false)
+  expect(cachedPaths.some(path => path === "/" || ["/login", "/calendar", "/stats", "/us", "/notifications"].includes(path))).toBe(false)
 
   await context.setOffline(true)
   await page.goto("/")
